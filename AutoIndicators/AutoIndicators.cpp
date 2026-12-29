@@ -12,10 +12,11 @@
 // and forks ("keep left/right") and a firmer one at street junctions. If the slot layout does
 // not check out against the game's natives, it falls back to the route's bends.
 //
-// Changed copy (1.0.2-tequila1, based on LoronsoDev's 1.0.2): the game's address comes from
+// Changed copy (1.0.2-tequila2, based on LoronsoDev's 1.0.2): the game's address comes from
 // VISE instead of from a module called "larp-image-*". In Tequila's native engine the game is
 // the exe itself, so the name search found something else and the mod switched itself off.
 // Memory is read with ReadProcessMemory, and a GPS manager that is not there yet is retried.
+// 1.0.2-tequila2: a short message on screen when the mod is switched on or off.
 //
 // Native signatures were read from the 1.0.2.1 handlers:
 //   PATH::_HAS_ROUTE_IN_GPS_SLOT(i32 slot) -> bool
@@ -151,6 +152,19 @@ bool Call(const Native& n, std::initializer_list<uint64_t> args, vise_native_ctx
     vise_status_t st = g_host->invoke_native(g_host->ctx, n.hash, &c);
     if (st != VISE_OK) { Log(VISE_LOG_WARN, "AutoIndicators: %s -> %s", n.name, vise_status_name(st)); Break("a native call failed"); return false; }
     return true;
+}
+// A short line at the bottom of the screen, drawn by the game's own subtitles through VISE (0.7.0 or
+// newer). Not through Call(): without it the mod must simply go on.
+void Notice(const char* text) {
+    static uint64_t shown = 0;
+    auto sub = [](uint64_t hash, uint64_t a, uint64_t b, uint32_t n) -> uint64_t {
+        vise_native_ctx_v1 c; memset(&c, 0, sizeof(c));
+        c.size = sizeof(c); c.arg_count = n; c.args[0] = a; c.args[1] = b;
+        return g_host->invoke_native(g_host->ctx, hash, &c) == VISE_OK && c.return_count ? (uint32_t)c.returns[0] : 0;
+    };
+    if (shown) sub(0x5649534553554230ull, shown, 0, 1);                       // VISE::_CLEAR_SUBTITLE, only our own line
+    shown = sub(0x5649534553554231ull, (uint64_t)(uintptr_t)text, 2500, 2);   // VISE::_SHOW_SUBTITLE, 2.5 seconds
+    if (!shown) Log(VISE_LOG_INFO, "AutoIndicators: the on / off message could not be shown");
 }
 uint64_t AsU64(bool b) { return b ? 1u : 0u; }
 uint64_t AsU64(int v) { return (uint64_t)(int64_t)v; }
@@ -634,7 +648,7 @@ void DetachMenu() {
 
 int g_iniTick = 0;
 void VISE_CALL Script(void*) {
-    bool toggleWas = false;
+    bool toggleWas = false, told = g_enabled.load();
     while (g_running.load()) {
         g_host->script_wait(g_host->ctx, kPollMs);
         if (!g_menuOn && (g_iniTick % 5) == 0) TryAttachMenu();
@@ -652,6 +666,10 @@ void VISE_CALL Script(void*) {
             IniPutI("Enabled", g_enabled.load() ? 1 : 0);
         }
         toggleWas = toggle;
+        if (g_enabled.load() != told) {   // by the keys, the menu or the settings file
+            told = !told;
+            Notice(!told ? "Auto Indicators: OFF" : g_broken ? "Auto Indicators stopped working, see vise.log" : "Auto Indicators: ON");
+        }
 
         if (g_broken || !g_enabled.load()) { if (!g_broken) AllOff(); continue; }
         if (!g_base) { g_base = GameBase(); if (!g_base) continue; }
@@ -666,7 +684,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     g_host = host;
     info->size = sizeof(*info);
     info->abi_major = VISE_ABI_MAJOR; info->abi_minor = VISE_ABI_MINOR;
-    static const char kName[] = "Auto Indicators", kVer[] = "1.0.2-tequila1", kAuthor[] = "LoronsoDev";
+    static const char kName[] = "Auto Indicators", kVer[] = "1.0.2-tequila2", kAuthor[] = "LoronsoDev";
     info->name = {kName, sizeof(kName) - 1}; info->version = {kVer, sizeof(kVer) - 1}; info->author = {kAuthor, sizeof(kAuthor) - 1};
 
     // the hashes above were read for 1.0.2.1 and are called by hash; the names only serve this
@@ -686,7 +704,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     InitSettingsPath();
     if (g_iniPath[0]) LoadSettings(true);
     if (host->register_script(host->ctx, Script, nullptr, &g_script) != VISE_OK) return VISE_ERR_UNAVAILABLE;
-    Log(VISE_LOG_INFO, "AutoIndicators 1.0.2-tequila1 loaded (Ctrl+Shift+I toggles); using the game's junctions");
+    Log(VISE_LOG_INFO, "AutoIndicators 1.0.2-tequila2 loaded (Ctrl+Shift+I toggles); using the game's junctions");
     return VISE_OK;
 }
 

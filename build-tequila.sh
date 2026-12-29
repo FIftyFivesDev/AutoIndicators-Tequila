@@ -17,5 +17,5 @@ if [ -f original.asi ]; then
   if ./host.exe original.asi native larp-image-decoy.dll > original.txt; then echo "unexpected: the original works here"; exit 1; fi
   echo "original: $(tail -1 original.txt)"
 fi
-for m in native late nomgr wrongbuild unmap; do ./host.exe AutoIndicators.asi $m larp-image-decoy.dll | tail -1; done
+for m in native late nomgr wrongbuild unmap notice nosub; do ./host.exe AutoIndicators.asi $m larp-image-decoy.dll | tail -1; done
 echo "ALL OK"

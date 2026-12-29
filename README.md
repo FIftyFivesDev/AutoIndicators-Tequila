@@ -12,19 +12,20 @@
 **Why:** the original finds the game by looking for a module called `larp-image-*`. In Tequila's native engine the
 game is `tequila.exe` itself, so the mod switched itself off. Now it asks VISE where the game is.
 
-**What was changed** (AutoIndicators 1.0.2-tequila1)
+**What was changed** (AutoIndicators 1.0.2-tequila2)
 - The game's address comes from VISE. The module name is only a fallback.
 - Memory is copied through Windows, so a missing address is not a fault.
 - The mod waits up to 30 seconds for the game's GPS data after a start.
 - Signals are written to `vise.log`.
+- New: a short message on screen when the mod is switched on or off.
 
-**Status:** used on real drives in Tequila 0.8.1 (native engine). The changes were written by an AI assistant.
+**Status:** used on real drives in Tequila 0.8.1 and 0.8.3-rc2 (native engine). The changes were written by an AI assistant.
 
 **Install:** you need [VISE](https://github.com/letilav0/VISE) in Tequila. Close the game, then copy the `plugins`
 folder of the ZIP from [Releases](https://github.com/FIftyFivesDev/AutoIndicators-Tequila/releases) into the Tequila folder (the one with `tequila.exe` and
 `vise_core.dll`).
 
-**Use:** set a GPS destination and drive. `Ctrl+Shift+I` switches the turn signals on and off.
+**Use:** set a GPS destination and drive. `Ctrl+Shift+I` switches the turn signals on and off. A short message on screen confirms it.
 
 **Build:** `ZIG=/path/to/zig.exe bash build-tequila.sh` builds the plugin and runs the tests.
 

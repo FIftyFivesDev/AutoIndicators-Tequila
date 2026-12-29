@@ -1,5 +1,10 @@
 # Changelog
 
+## Tequila fork: AutoIndicators 1.0.2-tequila2
+
+- New: a short message at the bottom of the screen when the mod is switched on or off, by the keys or in
+  the menu. It uses the game's own subtitles through VISE. Without them the mod simply goes on.
+
 ## Tequila fork: AutoIndicators 1.0.2-tequila1
 
 All credit goes to [LoronsoDev](https://github.com/LoronsoDev/gta6-vise-mods), who made this mod. This only makes it work in the native
