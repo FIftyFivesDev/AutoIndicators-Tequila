@@ -1,5 +1,18 @@
 # Changelog
 
+## Tequila fork: AutoIndicators 1.0.2-tequila1
+
+All credit goes to [LoronsoDev](https://github.com/LoronsoDev/gta6-vise-mods), who made this mod. This only makes it work in the native
+engine of the Tequila launcher.
+
+- Fix: the mod switched itself off in Tequila's native engine. The game's address now comes from VISE
+  instead of from a module called `larp-image-*`.
+- Memory is copied through Windows, so a missing address is not a fault.
+- The mod waits up to 30 seconds for the game's GPS data after a start.
+- Signals are written to `vise.log`.
+
+The other mods are unchanged.
+
 ## 1.2.1
 
 ### AutoIndicators 1.0.2, RealisticDamage 1.0.2, ImmersiveLights 1.0.1

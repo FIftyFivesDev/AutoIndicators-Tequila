@@ -12,6 +12,11 @@
 // and forks ("keep left/right") and a firmer one at street junctions. If the slot layout does
 // not check out against the game's natives, it falls back to the route's bends.
 //
+// Changed copy (1.0.2-tequila1, based on LoronsoDev's 1.0.2): the game's address comes from
+// VISE instead of from a module called "larp-image-*". In Tequila's native engine the game is
+// the exe itself, so the name search found something else and the mod switched itself off.
+// Memory is read with ReadProcessMemory, and a GPS manager that is not there yet is retried.
+//
 // Native signatures were read from the 1.0.2.1 handlers:
 //   PATH::_HAS_ROUTE_IN_GPS_SLOT(i32 slot) -> bool
 //   PATH::_GET_POINTS_COUNT_OF_ROUTE_IN_GPS_SLOT(i32 slot) -> i32
@@ -27,6 +32,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include "vise.h"
@@ -85,8 +91,14 @@ void Break(const char* why) {
 }
 
 // ------------------------------------------------------------------ memory --
-bool ReadU64(uintptr_t a, uint64_t& o) { __try { o = *(volatile uint64_t*)a; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; } }
-bool ReadU8(uintptr_t a, uint8_t& o)   { __try { o = *(volatile uint8_t*)a;  return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; } }
+// A copy made by Windows: an address that is gone gives false, never a fault, so the
+// launcher's crash logger has nothing to report either.
+bool ReadBlock(uintptr_t a, void* out, size_t n) {
+    SIZE_T got = 0;
+    return ReadProcessMemory(GetCurrentProcess(), (const void*)a, out, n, &got) && got == n;
+}
+bool ReadU64(uintptr_t a, uint64_t& o) { return ReadBlock(a, &o, sizeof(o)); }
+bool ReadU8(uintptr_t a, uint8_t& o)   { return ReadBlock(a, &o, sizeof(o)); }
 
 uintptr_t FindLarpImage() {
     HMODULE mods[1024]; DWORD need = 0;
@@ -98,6 +110,25 @@ uintptr_t FindLarpImage() {
             _wcsnicmp(name, L"larp-image-", 11) == 0) return (uintptr_t)mods[i];
     }
     return 0;
+}
+
+// Where the game is. VISE knows it in every launcher; the module name is only a fallback for a
+// VISE that cannot tell. 0 = not known yet, ask again later.
+uintptr_t GameBase() {
+    vise_target_image_info_v1 ti{}; ti.size = sizeof(ti);
+    vise_status_t st = g_host->target_image(g_host->ctx, &ti);
+    if (st == VISE_OK && ti.base_address) {
+        if (ti.build.len && !(ti.build.len == 7 && memcmp(ti.build.data, "1.0.2.1", 7) == 0)) {
+            Break("game build is not 1.0.2.1");
+            return 0;
+        }
+        Log(VISE_LOG_INFO, "AutoIndicators: game found at 0x%llX (from VISE)", (unsigned long long)ti.base_address);
+        return (uintptr_t)ti.base_address;
+    }
+    if (st == VISE_ERR_UNAVAILABLE) return 0;
+    uintptr_t b = FindLarpImage();
+    if (b) Log(VISE_LOG_INFO, "AutoIndicators: game found at 0x%llX (by module name)", (unsigned long long)b);
+    return b;
 }
 
 // in-use mask of GPS slots, or -1 when it cannot be read
@@ -228,13 +259,8 @@ float kJunctionTurnDeg = 25.f;  // a junction is a turn past this (settings: Jun
 float kExitDeg = 3.f;           // an exit / merge needs only this much (settings: ExitDeg)
 float kForkDeg = 8.f;           // a motorway or ramp fork, keep left/right (settings: ForkDeg)
 
-bool ReadF32(uintptr_t a, float& o) { __try { o = *(volatile float*)a; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; } }
-bool ReadI32(uintptr_t a, int32_t& o) { __try { o = *(volatile int32_t*)a; return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; } }
-
-// a guarded copy of a whole array
-bool ReadBlock(uintptr_t a, void* out, size_t n) {
-    __try { memcpy(out, (const void*)a, n); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
-}
+bool ReadF32(uintptr_t a, float& o)   { return ReadBlock(a, &o, sizeof(o)); }
+bool ReadI32(uintptr_t a, int32_t& o) { return ReadBlock(a, &o, sizeof(o)); }
 
 uintptr_t SlotData(int slot) {
     uint64_t mgr = 0, arr = 0;
@@ -328,10 +354,16 @@ int g_slot = -1;
 int g_pending = D_NONE, g_pendingN = 0;
 P g_pts[kMaxPoints];
 bool g_codesWarned = false;
+int g_maskMisses = 0;
+constexpr int kMaskMissLimit = 150;   // 30 s of polls: at a game start the manager can come late
 
 int FindSlot(int& count) {
     int mask = GpsSlotMask();
-    if (mask < 0) { Break("GPS manager unreadable (different game build?)"); return -1; }
+    if (mask < 0) {
+        if (++g_maskMisses >= kMaskMissLimit) Break("GPS manager unreadable (different game build?)");
+        return -1;
+    }
+    g_maskMisses = 0;
     if (g_slot >= 0 && (mask & (1 << g_slot)) && HasRoute(g_slot, count)) return g_slot;
     if (g_slot >= 0) g_slot = -1;
     for (int s = 0; s < 8 && !g_broken; s++)
@@ -368,10 +400,12 @@ void Step() {
         if (d == D_NONE) return;
         if (d != g_pending) { g_pending = d; g_pendingN = 1; } else g_pendingN++;
         if (g_pendingN < kConfirmPolls) return;
+        int was = g_litSide;
         if (d == D_STRAIGHT) AllOff();
-        else {
-            SetSide(&veh, d);
-        }
+        else SetSide(&veh, d);
+        if (g_litSide != was)
+            Log(VISE_LOG_INFO, "AutoIndicators: %s%s%s", g_litSide < 0 ? "off" : g_litSide == kSideLeft ? "left" : "right",
+                why[0] ? ", " : "", why);
         return;
     }
     if (!g_codesWarned) { g_codesWarned = true; Log(VISE_LOG_WARN, "AutoIndicators: GPS slot layout did not check out; using the bend only"); }
@@ -620,7 +654,7 @@ void VISE_CALL Script(void*) {
         toggleWas = toggle;
 
         if (g_broken || !g_enabled.load()) { if (!g_broken) AllOff(); continue; }
-        if (!g_base) { g_base = FindLarpImage(); if (!g_base) continue; }
+        if (!g_base) { g_base = GameBase(); if (!g_base) continue; }
         Step();
     }
 }
@@ -632,7 +666,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     g_host = host;
     info->size = sizeof(*info);
     info->abi_major = VISE_ABI_MAJOR; info->abi_minor = VISE_ABI_MINOR;
-    static const char kName[] = "Auto Indicators", kVer[] = "1.0.2", kAuthor[] = "LoronsoDev";
+    static const char kName[] = "Auto Indicators", kVer[] = "1.0.2-tequila1", kAuthor[] = "LoronsoDev";
     info->name = {kName, sizeof(kName) - 1}; info->version = {kVer, sizeof(kVer) - 1}; info->author = {kAuthor, sizeof(kAuthor) - 1};
 
     // the hashes above were read for 1.0.2.1 and are called by hash; the names only serve this
@@ -652,7 +686,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info) {
     InitSettingsPath();
     if (g_iniPath[0]) LoadSettings(true);
     if (host->register_script(host->ctx, Script, nullptr, &g_script) != VISE_OK) return VISE_ERR_UNAVAILABLE;
-    Log(VISE_LOG_INFO, "AutoIndicators 1.0.2 loaded (Ctrl+Shift+I toggles); using the game's junctions");
+    Log(VISE_LOG_INFO, "AutoIndicators 1.0.2-tequila1 loaded (Ctrl+Shift+I toggles); using the game's junctions");
     return VISE_OK;
 }
 
